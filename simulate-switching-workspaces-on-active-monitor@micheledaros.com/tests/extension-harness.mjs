@@ -223,6 +223,14 @@ export async function createExtensionHarness({
             }
             return window;
         },
+        setPrerequisites({dynamicWorkspaces: nextDynamic, workspacesOnlyOnPrimary: nextPrimary} = {}) {
+            if (nextDynamic !== undefined) {
+                state.dynamicWorkspaces = nextDynamic;
+            }
+            if (nextPrimary !== undefined) {
+                state.workspacesOnlyOnPrimary = nextPrimary;
+            }
+        },
         switchToNextWorkspaceOnActiveMonitor() {
             invokeKeybinding(state, NEXT_KEYBINDING);
         },
