@@ -316,12 +316,19 @@ function maybeLog(value: string): void {
     }
 }
 
+type MutterPreferencesListeners = {
+    settings: Gio.Settings,
+    dynamicWorkspacesChangedListener: number,
+    workspacesOnlyOnPrimaryChangedListener: number,
+};
+
 export default class SwitchWorkspacesExtension extends Extension {
     private state: {
         controller: Controller,
         workspaceService: WorkSpacesService,
         configurationService: ConfigurationService,
         workSpaceChangedListener: number,
+        mutterPreferencesListeners: MutterPreferencesListeners,
     } | null = null;
 
     enable(): void {
@@ -330,26 +337,35 @@ export default class SwitchWorkspacesExtension extends Extension {
         }
 
         let configurationService = new ConfigurationService();
-        configurationService.conditionallyEnableAutomaticSwitching();
-        configurationService.eventuallyShowWarningMenu();
+        let refreshConfiguration = () => {
+            configurationService.conditionallyEnableAutomaticSwitching();
+            configurationService.eventuallyShowWarningMenu();
+        };
+        refreshConfiguration();
 
         let workspaceService = new WorkSpacesService(configurationService);
         let controller = new Controller(workspaceService, this.getSettings());
 
+        let mutterSettings = new Gio.Settings({schema_id: "org.gnome.mutter"});
+        let mutterPreferencesListeners = {
+            settings: mutterSettings,
+            dynamicWorkspacesChangedListener: mutterSettings.connect("changed::dynamic-workspaces", refreshConfiguration),
+            workspacesOnlyOnPrimaryChangedListener: mutterSettings.connect("changed::workspaces-only-on-primary", refreshConfiguration),
+        };
+
         let workSpaceChangedListener = global.workspace_manager.connect("active-workspace-changed", () => {
-            configurationService.conditionallyEnableAutomaticSwitching();
-            configurationService.eventuallyShowWarningMenu();
+            refreshConfiguration();
             workspaceService.switchToPreviouslyActiveWorkspaceOnInactiveMonitors();
         });
 
         this.addKeybinding(controller);
-        configurationService.conditionallyEnableAutomaticSwitching();
 
         this.state = {
             controller,
             workspaceService,
             configurationService,
             workSpaceChangedListener,
+            mutterPreferencesListeners,
         };
 
         maybeLog("enabled");
@@ -363,6 +379,8 @@ export default class SwitchWorkspacesExtension extends Extension {
         this.removeKeybinding();
 
         global.workspace_manager.disconnect(this.state.workSpaceChangedListener);
+        this.state.mutterPreferencesListeners.settings.disconnect(this.state.mutterPreferencesListeners.dynamicWorkspacesChangedListener);
+        this.state.mutterPreferencesListeners.settings.disconnect(this.state.mutterPreferencesListeners.workspacesOnlyOnPrimaryChangedListener);
 
         this.state.configurationService.eventuallyDestroyWarningMenu();
 
