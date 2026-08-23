@@ -4,7 +4,7 @@ import {fileURLToPath} from "node:url";
 
 import ts from "../node_modules/typescript/lib/typescript.js";
 
-const extensionPath = fileURLToPath(new URL("../extension.ts", import.meta.url));
+const extensionPath = process.env.EXTENSION_SOURCE_PATH ?? fileURLToPath(new URL("../extension.ts", import.meta.url));
 const NEXT_KEYBINDING = "switch-to-next-workspace-on-active-monitor";
 
 const environment = {
@@ -74,6 +74,19 @@ const meta = {
     },
 };
 
+const glib = {
+    PRIORITY_DEFAULT: 0,
+    SOURCE_REMOVE: false,
+    timeout_add(_priority, _interval, callback) {
+        const id = environment.state.nextSourceId++;
+        environment.state.sources.set(id, callback);
+        return id;
+    },
+    source_remove(id) {
+        return environment.state.sources.delete(id);
+    },
+};
+
 const shell = {
     ActionMode: {
         ALL: "all",
@@ -101,6 +114,7 @@ globalThis.__extensionTestMocks = {
     St: st,
     Meta: meta,
     Gio: gio,
+    GLib: glib,
     Main: main,
     PanelMenu: panelMenu,
     PopupMenu: popupMenu,
@@ -127,6 +141,7 @@ const Shell = globalThis.__extensionTestMocks.Shell;
 const St = globalThis.__extensionTestMocks.St;
 const Meta = globalThis.__extensionTestMocks.Meta;
 const Gio = globalThis.__extensionTestMocks.Gio;
+const GLib = globalThis.__extensionTestMocks.GLib;
 const Main = globalThis.__extensionTestMocks.Main;
 const PanelMenu = globalThis.__extensionTestMocks.PanelMenu;
 const PopupMenu = globalThis.__extensionTestMocks.PopupMenu;
@@ -142,6 +157,7 @@ function makeWindow(definition) {
     const record = {
         name: definition.name,
         changes: [],
+        activations: [],
     };
     const metaWindow = {
         get_meta_window: () => metaWindow,
@@ -155,6 +171,9 @@ function makeWindow(definition) {
         change_workspace_by_index: (nextIndex, append) => {
             record.changes.push({nextIndex, append});
             definition.workspaceIndex = nextIndex;
+        },
+        activate: (timestamp) => {
+            record.activations.push(timestamp);
         },
     };
     record.metaWindow = metaWindow;
@@ -190,6 +209,8 @@ export async function createExtensionHarness({
         keybindings: new Map(),
         listeners: new Map(),
         nextListenerId: 1,
+        sources: new Map(),
+        nextSourceId: 1,
         windows: (windows ?? []).map(makeWindow),
     };
 
@@ -210,6 +231,7 @@ export async function createExtensionHarness({
         get_current_monitor: () => state.focusedMonitor,
     };
     global.get_window_actors = () => state.windows.map((window) => window.actor);
+    global.get_current_time = () => 1234;
 
     const extension = new ExtensionClass();
     extension.enable();
@@ -238,6 +260,16 @@ export async function createExtensionHarness({
             state.activeWorkspaceIndex = index;
             for (const callback of state.listeners.values()) {
                 callback();
+            }
+        },
+        flushScheduledFocus() {
+            for (const [id, callback] of [...state.sources]) {
+                if (!state.sources.has(id)) {
+                    continue;
+                }
+                if (callback() === glib.SOURCE_REMOVE) {
+                    state.sources.delete(id);
+                }
             }
         },
         destroy() {
