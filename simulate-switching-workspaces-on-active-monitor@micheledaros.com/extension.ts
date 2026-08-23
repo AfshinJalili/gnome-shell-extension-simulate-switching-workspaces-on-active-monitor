@@ -237,13 +237,10 @@ class Controller {
     }
 }
 
-const PROBLEM_APPACTIVATE = "- Another incompatible extension is active. Please disable the other extensions and restart gnome-shell";
 const PROBLEM_STATIC_WORKSPACES = `- The option "Static Workspaces" is not active`;
 const PROBLEM_SPAN_DISPLAYS = `- The option "Workspaces span displays" is not active`;
 
 class ConfigurationService {
-    private readonly appActivateHasRightImplementation: boolean;
-    private readonly activateWindowHasRightImplementation: boolean;
     private staticWorkspaces: boolean;
     private spanDisplays: boolean;
 
@@ -254,8 +251,6 @@ class ConfigurationService {
     } | null;
 
     constructor() {
-        this.appActivateHasRightImplementation = false;
-        this.activateWindowHasRightImplementation = false;
         this.staticWorkspaces = false;
         this.spanDisplays = false;
         this.warningMenu = null;
@@ -328,9 +323,6 @@ class ConfigurationService {
 
     getProblems(): string {
         let list: string[] = [];
-        if (!(this.appActivateHasRightImplementation && this.activateWindowHasRightImplementation)) {
-            list.push(PROBLEM_APPACTIVATE);
-        }
         if (!this.staticWorkspaces) {
             list.push(PROBLEM_STATIC_WORKSPACES);
         }
@@ -343,8 +335,6 @@ class ConfigurationService {
     toString(): string {
         return `
                 automaticSwitchingIsEnabled: ${this.automaticSwitchingIsEnabled()} 
-                appActivateHasRightImplementation: ${this.appActivateHasRightImplementation} 
-                activateWindowHasRightImplementation: ${this.activateWindowHasRightImplementation} 
                 staticWorkspaces: ${this.staticWorkspaces}
                 spanDisplays: ${this.spanDisplays}
                 `;

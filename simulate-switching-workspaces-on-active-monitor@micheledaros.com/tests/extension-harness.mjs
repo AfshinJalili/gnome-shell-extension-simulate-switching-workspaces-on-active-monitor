@@ -6,6 +6,7 @@ import ts from "../node_modules/typescript/lib/typescript.js";
 
 const defaultExtensionPath = process.env.EXTENSION_SOURCE_PATH ?? fileURLToPath(new URL("../extension.ts", import.meta.url));
 const NEXT_KEYBINDING = "switch-to-next-workspace-on-active-monitor";
+const WARNING_STATUS_ROLE = "simulate-switching-workspaces-on-active-monitor@micheledaros.com";
 let moduleSerial = 0;
 
 const environment = {
@@ -262,6 +263,11 @@ export async function createExtensionHarness({
         statusRoles() {
             return [...main.panel.statusArea.keys()];
         },
+        getWarningText() {
+            const warningMenu = main.panel.statusArea.get(WARNING_STATUS_ROLE);
+            const warningItem = warningMenu?.menu.items.at(-1);
+            return warningItem?.text ?? null;
+        },
         window(name) {
             const window = state.windows.find((candidate) => candidate.name === name);
             if (window === undefined) {
@@ -297,6 +303,12 @@ export async function createExtensionHarness({
             }
         },
         destroy() {
+            extension.disable();
+            if (environment.state === state) {
+                environment.state = null;
+            }
+        },
+        dispose() {
             extension.disable();
             if (environment.state === state) {
                 environment.state = null;
