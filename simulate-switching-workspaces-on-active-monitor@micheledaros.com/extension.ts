@@ -54,6 +54,10 @@ class WindowWrapper {
         return this.windowType === Meta.WindowType.NORMAL;
     }
 
+    isSticky(): boolean {
+        return this.metaWindow.is_on_all_workspaces();
+    }
+
     moveToWorkSpace(nextIndex: number): void {
         this.metaWindow.change_workspace_by_index(nextIndex, false);
     }
@@ -107,6 +111,7 @@ class WorkSpacesService {
 
         this.getWindowWrappers()
             .filter((it) => it.isNormal())
+            .filter((it) => !it.isSticky())
             .filter((it) => it.getInitialMonitorIndex() !== focusedMonitorIndex)
             .forEach((it) => {
                 this.moveToDirection(it, shift);
@@ -131,6 +136,7 @@ class WorkSpacesService {
 
         let windowsToMove = wrappers
             .filter((it) => it.isNormal())
+            .filter((it) => !it.isSticky())
             .filter((it) => it.getInitialMonitorIndex() === focusedMonitorIndex);
 
         maybeLog(" those windows will be moved: ");
