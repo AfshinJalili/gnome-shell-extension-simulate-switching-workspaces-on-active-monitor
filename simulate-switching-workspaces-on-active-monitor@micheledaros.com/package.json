@@ -18,6 +18,7 @@
     "copy-assets": "mkdir -p dist/ && cp metadata.json dist/",
     "build:typescript": "tsc",
     "build": "npm run clean && npm run schemas && npm run build:typescript && npm run copy-assets",
+    "test:preferences": "node --test test/extension-preferences.test.mjs",
     "submit": "npm run build && cd dist/ && zip -r ~/simulate-switching-workspaces-on-active-monitor.zip *",
     "install": "npm run build && rm -rf ~/.local/share/gnome-shell/extensions/simulate-switching-workspaces-on-active-monitor@micheledaros.com/ && cp -r dist/ ~/.local/share/gnome-shell/extensions/simulate-switching-workspaces-on-active-monitor@micheledaros.com/"
   },

@@ -56,6 +56,18 @@ class Extension {
     }
 }
 
+class Settings {
+    connect(_signal, callback) {
+        const id = environment.state.nextMutterListenerId++;
+        environment.state.mutterListeners.set(id, callback);
+        return id;
+    }
+
+    disconnect(id) {
+        environment.state.mutterListeners.delete(id);
+    }
+}
+
 const main = {
     panel: {
         statusArea: new Map(),
@@ -117,7 +129,7 @@ const clutter = {
 };
 
 const st = {Label};
-const gio = {};
+const gio = {Settings};
 const panelMenu = {Button: PanelButton};
 const popupMenu = {
     PopupMenu,
@@ -229,6 +241,8 @@ export async function createExtensionHarness({
         keybindings: new Map(),
         listeners: new Map(),
         nextListenerId: 1,
+        mutterListeners: new Map(),
+        nextMutterListenerId: 1,
         sources: new Map(),
         nextSourceId: 1,
         windows: (windows ?? []).map(makeWindow),
