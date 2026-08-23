@@ -81,14 +81,15 @@ class WorkSpacesService {
     }
 
     switchToPreviouslyActiveWorkspaceOnInactiveMonitors(): void {
+        const nextWorkspace = this.getActiveWorkspaceIndex();
+
         if (!this.configurationService.automaticSwitchingIsEnabled()) {
+            this.activeWorkspaceIndex = nextWorkspace;
             maybeLog(`not switching to previously active workspace because automaticSwitching is disabled`);
             return;
         }
 
         this.initNWorkspaces();
-
-        const nextWorkspace = this.getActiveWorkspaceIndex();
 
         const direction = nextWorkspace > this.activeWorkspaceIndex ? Direction.DOWN : Direction.UP;
 

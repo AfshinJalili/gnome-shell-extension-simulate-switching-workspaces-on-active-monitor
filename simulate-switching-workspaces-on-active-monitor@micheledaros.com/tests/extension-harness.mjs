@@ -1,0 +1,249 @@
+import {readFile} from "node:fs/promises";
+import {Buffer} from "node:buffer";
+import {fileURLToPath} from "node:url";
+
+import ts from "../node_modules/typescript/lib/typescript.js";
+
+const extensionPath = fileURLToPath(new URL("../extension.ts", import.meta.url));
+const NEXT_KEYBINDING = "switch-to-next-workspace-on-active-monitor";
+
+const environment = {
+    state: null,
+};
+
+class PopupMenu {
+    addMenuItem() {}
+}
+
+class PopupMenuItem {
+    constructor() {
+        this.label = {
+            set_text: (text) => {
+                this.text = text;
+            },
+        };
+    }
+}
+
+class PopupSeparatorMenuItem {}
+
+class PanelButton {
+    constructor() {
+        this.menu = new PopupMenu();
+    }
+
+    add_child() {}
+
+    destroy() {}
+}
+
+class Label {}
+
+class Extension {
+    getSettings() {
+        return environment.state.settings;
+    }
+}
+
+const main = {
+    panel: {
+        addToStatusArea() {},
+    },
+    wm: {
+        addKeybinding(name, _settings, _flags, _mode, callback) {
+            environment.state.keybindings.set(name, callback);
+        },
+        removeKeybinding(name) {
+            environment.state.keybindings.delete(name);
+        },
+    },
+};
+
+const meta = {
+    WindowType: {
+        NORMAL: "normal",
+    },
+    KeyBindingFlags: {
+        NONE: 0,
+    },
+    prefs_get_dynamic_workspaces() {
+        return environment.state.dynamicWorkspaces;
+    },
+    prefs_get_workspaces_only_on_primary() {
+        return environment.state.workspacesOnlyOnPrimary;
+    },
+};
+
+const shell = {
+    ActionMode: {
+        ALL: "all",
+    },
+};
+
+const clutter = {
+    ActorAlign: {
+        CENTER: "center",
+    },
+};
+
+const st = {Label};
+const gio = {};
+const panelMenu = {Button: PanelButton};
+const popupMenu = {
+    PopupMenu,
+    PopupMenuItem,
+    PopupSeparatorMenuItem,
+};
+
+globalThis.__extensionTestMocks = {
+    Clutter: clutter,
+    Shell: shell,
+    St: st,
+    Meta: meta,
+    Gio: gio,
+    Main: main,
+    PanelMenu: panelMenu,
+    PopupMenu: popupMenu,
+    Extension,
+    gettext: (text) => text,
+};
+
+const source = await readFile(extensionPath, "utf8");
+const transpiledSource = ts.transpileModule(source, {
+    compilerOptions: {
+        module: ts.ModuleKind.ESNext,
+        target: ts.ScriptTarget.ES2022,
+    },
+}).outputText;
+
+const sourceWithoutImports = transpiledSource
+    .split("\n")
+    .filter((line) => !line.startsWith("import "))
+    .join("\n");
+
+const mockedModuleSource = `
+const Clutter = globalThis.__extensionTestMocks.Clutter;
+const Shell = globalThis.__extensionTestMocks.Shell;
+const St = globalThis.__extensionTestMocks.St;
+const Meta = globalThis.__extensionTestMocks.Meta;
+const Gio = globalThis.__extensionTestMocks.Gio;
+const Main = globalThis.__extensionTestMocks.Main;
+const PanelMenu = globalThis.__extensionTestMocks.PanelMenu;
+const PopupMenu = globalThis.__extensionTestMocks.PopupMenu;
+const Extension = globalThis.__extensionTestMocks.Extension;
+const _ = globalThis.__extensionTestMocks.gettext;
+${sourceWithoutImports}
+`;
+
+const extensionModule = await import(`data:text/javascript;base64,${Buffer.from(mockedModuleSource).toString("base64")}`);
+const ExtensionClass = extensionModule.default;
+
+function makeWindow(definition) {
+    const record = {
+        name: definition.name,
+        changes: [],
+    };
+    const metaWindow = {
+        get_meta_window: () => metaWindow,
+        get_window_type: () => definition.windowType ?? meta.WindowType.NORMAL,
+        get_monitor: () => definition.monitor,
+        get_title: () => definition.title ?? definition.name,
+        get_workspace: () => ({
+            index: () => definition.workspaceIndex,
+        }),
+        change_workspace_by_index: (nextIndex, append) => {
+            record.changes.push({nextIndex, append});
+            definition.workspaceIndex = nextIndex;
+        },
+    };
+    record.metaWindow = metaWindow;
+    record.actor = {
+        get_meta_window: () => metaWindow,
+    };
+    return record;
+}
+
+function invokeKeybinding(state, name) {
+    const callback = state.keybindings.get(name);
+    if (callback === undefined) {
+        throw new Error(`Keybinding ${name} was not registered`);
+    }
+    callback();
+}
+
+export async function createExtensionHarness({
+    windows,
+    workspaceCount = 4,
+    activeWorkspaceIndex = 0,
+    focusedMonitor = 0,
+    dynamicWorkspaces = false,
+    workspacesOnlyOnPrimary = false,
+} = {}) {
+    const state = {
+        dynamicWorkspaces,
+        workspacesOnlyOnPrimary,
+        workspaceCount,
+        activeWorkspaceIndex,
+        focusedMonitor,
+        settings: {},
+        keybindings: new Map(),
+        listeners: new Map(),
+        nextListenerId: 1,
+        windows: (windows ?? []).map(makeWindow),
+    };
+
+    environment.state = state;
+    global.workspace_manager = {
+        get_n_workspaces: () => state.workspaceCount,
+        get_active_workspace_index: () => state.activeWorkspaceIndex,
+        connect: (_signal, callback) => {
+            const id = state.nextListenerId++;
+            state.listeners.set(id, callback);
+            return id;
+        },
+        disconnect: (id) => {
+            state.listeners.delete(id);
+        },
+    };
+    global.display = {
+        get_current_monitor: () => state.focusedMonitor,
+    };
+    global.get_window_actors = () => state.windows.map((window) => window.actor);
+
+    const extension = new ExtensionClass();
+    extension.enable();
+
+    return {
+        windows: state.windows,
+        window(name) {
+            const window = state.windows.find((candidate) => candidate.name === name);
+            if (window === undefined) {
+                throw new Error(`Unknown test window ${name}`);
+            }
+            return window;
+        },
+        setPrerequisites({dynamicWorkspaces: nextDynamic, workspacesOnlyOnPrimary: nextPrimary} = {}) {
+            if (nextDynamic !== undefined) {
+                state.dynamicWorkspaces = nextDynamic;
+            }
+            if (nextPrimary !== undefined) {
+                state.workspacesOnlyOnPrimary = nextPrimary;
+            }
+        },
+        switchToNextWorkspaceOnActiveMonitor() {
+            invokeKeybinding(state, NEXT_KEYBINDING);
+        },
+        switchToWorkspace(index) {
+            state.activeWorkspaceIndex = index;
+            for (const callback of state.listeners.values()) {
+                callback();
+            }
+        },
+        destroy() {
+            extension.disable();
+            if (environment.state === state) {
+                environment.state = null;
+            }
+        },
+    };
+}
