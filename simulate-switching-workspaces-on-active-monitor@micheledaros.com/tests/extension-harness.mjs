@@ -4,15 +4,22 @@ import {fileURLToPath} from "node:url";
 
 import ts from "../node_modules/typescript/lib/typescript.js";
 
-const extensionPath = process.env.EXTENSION_SOURCE_PATH ?? fileURLToPath(new URL("../extension.ts", import.meta.url));
+const defaultExtensionPath = process.env.EXTENSION_SOURCE_PATH ?? fileURLToPath(new URL("../extension.ts", import.meta.url));
 const NEXT_KEYBINDING = "switch-to-next-workspace-on-active-monitor";
+let moduleSerial = 0;
 
 const environment = {
     state: null,
 };
 
 class PopupMenu {
-    addMenuItem() {}
+    constructor() {
+        this.items = [];
+    }
+
+    addMenuItem(item) {
+        this.items.push(item);
+    }
 }
 
 class PopupMenuItem {
@@ -30,11 +37,14 @@ class PopupSeparatorMenuItem {}
 class PanelButton {
     constructor() {
         this.menu = new PopupMenu();
+        this.destroyed = false;
     }
 
     add_child() {}
 
-    destroy() {}
+    destroy() {
+        this.destroyed = true;
+    }
 }
 
 class Label {}
@@ -47,7 +57,13 @@ class Extension {
 
 const main = {
     panel: {
-        addToStatusArea() {},
+        statusArea: new Map(),
+        addToStatusArea(role, indicator) {
+            if (this.statusArea.has(role)) {
+                throw new Error(`Extension point conflict: there is already a status indicator for role ${role}`);
+            }
+            this.statusArea.set(role, indicator);
+        },
     },
     wm: {
         addKeybinding(name, _settings, _flags, _mode, callback) {
@@ -122,20 +138,21 @@ globalThis.__extensionTestMocks = {
     gettext: (text) => text,
 };
 
-const source = await readFile(extensionPath, "utf8");
-const transpiledSource = ts.transpileModule(source, {
-    compilerOptions: {
-        module: ts.ModuleKind.ESNext,
-        target: ts.ScriptTarget.ES2022,
-    },
-}).outputText;
+async function loadExtension(extensionPath) {
+    const source = await readFile(extensionPath, "utf8");
+    const transpiledSource = ts.transpileModule(source, {
+        compilerOptions: {
+            module: ts.ModuleKind.ESNext,
+            target: ts.ScriptTarget.ES2022,
+        },
+    }).outputText;
 
-const sourceWithoutImports = transpiledSource
-    .split("\n")
-    .filter((line) => !line.startsWith("import "))
-    .join("\n");
+    const sourceWithoutImports = transpiledSource
+        .split("\n")
+        .filter((line) => !line.startsWith("import "))
+        .join("\n");
 
-const mockedModuleSource = `
+    const mockedModuleSource = `
 const Clutter = globalThis.__extensionTestMocks.Clutter;
 const Shell = globalThis.__extensionTestMocks.Shell;
 const St = globalThis.__extensionTestMocks.St;
@@ -150,8 +167,8 @@ const _ = globalThis.__extensionTestMocks.gettext;
 ${sourceWithoutImports}
 `;
 
-const extensionModule = await import(`data:text/javascript;base64,${Buffer.from(mockedModuleSource).toString("base64")}`);
-const ExtensionClass = extensionModule.default;
+    return import(`data:text/javascript;base64,${Buffer.from(mockedModuleSource).toString("base64")}#${moduleSerial++}`);
+}
 
 function makeWindow(definition) {
     const record = {
@@ -192,6 +209,8 @@ function invokeKeybinding(state, name) {
 }
 
 export async function createExtensionHarness({
+    sourcePath = defaultExtensionPath,
+    occupiedStatusRoles = ["drive-menu"],
     windows,
     workspaceCount = 4,
     activeWorkspaceIndex = 0,
@@ -215,6 +234,7 @@ export async function createExtensionHarness({
     };
 
     environment.state = state;
+    main.panel.statusArea = new Map(occupiedStatusRoles.map((role) => [role, {}]));
     global.workspace_manager = {
         get_n_workspaces: () => state.workspaceCount,
         get_active_workspace_index: () => state.activeWorkspaceIndex,
@@ -233,11 +253,15 @@ export async function createExtensionHarness({
     global.get_window_actors = () => state.windows.map((window) => window.actor);
     global.get_current_time = () => 1234;
 
-    const extension = new ExtensionClass();
+    const extensionModule = await loadExtension(sourcePath);
+    const extension = new extensionModule.default();
     extension.enable();
 
     return {
         windows: state.windows,
+        statusRoles() {
+            return [...main.panel.statusArea.keys()];
+        },
         window(name) {
             const window = state.windows.find((candidate) => candidate.name === name);
             if (window === undefined) {

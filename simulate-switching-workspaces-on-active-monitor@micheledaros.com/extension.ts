@@ -13,6 +13,7 @@ import {gettext as _} from "gettext";
 
 const HOTKEY_NEXT = "switch-to-next-workspace-on-active-monitor";
 const HOTKEY_PREVIOUS = "switch-to-previous-workspace-on-active-monitor";
+const STATUS_AREA_ROLE = "simulate-switching-workspaces-on-active-monitor@micheledaros.com";
 
 enum Direction {
     UP = -1, DOWN = 1,
@@ -310,7 +311,7 @@ class ConfigurationService {
             warningMenu.menu.addMenuItem(warningItem);
 
             maybeLog("adding the warning menu to the status area");
-            Main.panel.addToStatusArea("drive-menu", warningMenu);
+            Main.panel.addToStatusArea(STATUS_AREA_ROLE, warningMenu);
 
             this.warningMenu = {
                 menu: warningMenu,
