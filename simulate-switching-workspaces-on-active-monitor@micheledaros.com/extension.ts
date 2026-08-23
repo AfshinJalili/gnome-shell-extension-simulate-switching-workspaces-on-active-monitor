@@ -3,6 +3,7 @@ import Shell from "gi://Shell";
 import St from "gi://St";
 import Meta from "gi://Meta";
 import Gio from "gi://Gio";
+import GLib from "gi://GLib";
 
 import * as Main from "resource:///org/gnome/shell/ui/main.js";
 import * as PanelMenu from "resource:///org/gnome/shell/ui/panelMenu.js";
@@ -58,6 +59,10 @@ class WindowWrapper {
         this.metaWindow.change_workspace_by_index(nextIndex, false);
     }
 
+    activate(): void {
+        this.metaWindow.activate(global.get_current_time());
+    }
+
     toString(): string {
         return `
             title: ${this.getTitle()}
@@ -73,6 +78,7 @@ class WorkSpacesService {
     private configurationService: ConfigurationService;
     private activeWorkspaceIndex: number;
     private nWorkspaces!: number;
+    private focusWindowSourceId: number | null = null;
 
     constructor(_configurationService: ConfigurationService) {
         this.configurationService = _configurationService;
@@ -81,6 +87,8 @@ class WorkSpacesService {
     }
 
     switchToPreviouslyActiveWorkspaceOnInactiveMonitors(): void {
+        this.dispose();
+
         if (!this.configurationService.automaticSwitchingIsEnabled()) {
             maybeLog(`not switching to previously active workspace because automaticSwitching is disabled`);
             return;
@@ -112,7 +120,16 @@ class WorkSpacesService {
                 this.moveToDirection(it, shift);
             });
 
+        this.scheduleFocusWindowOnActiveMonitor(focusedMonitorIndex, nextWorkspace);
+
         maybeLog("switched to previously active workspace on inactive monitors");
+    }
+
+    dispose(): void {
+        if (this.focusWindowSourceId !== null) {
+            GLib.source_remove(this.focusWindowSourceId);
+            this.focusWindowSourceId = null;
+        }
     }
 
     switchWorkspaceOnActiveMonitor(direction: Direction): void {
@@ -143,6 +160,23 @@ class WorkSpacesService {
 
     private getWindowWrappers(): WindowWrapper[] {
         return global.get_window_actors().map((x) => new WindowWrapper(x));
+    }
+
+    private scheduleFocusWindowOnActiveMonitor(focusedMonitorIndex: number, activeWorkspaceIndex: number): void {
+        this.dispose();
+
+        this.focusWindowSourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1, () => {
+            this.focusWindowSourceId = null;
+
+            const topWindow = this.getWindowWrappers()
+                .filter((it) => it.isNormal())
+                .filter((it) => it.getMonitorIndex() === focusedMonitorIndex)
+                .filter((it) => it.getWorkspaceIndex() === activeWorkspaceIndex)
+                .pop();
+
+            topWindow?.activate();
+            return GLib.SOURCE_REMOVE;
+        });
     }
 
     private getFocusedMonitor(): number {
@@ -363,6 +397,7 @@ export default class SwitchWorkspacesExtension extends Extension {
         this.removeKeybinding();
 
         global.workspace_manager.disconnect(this.state.workSpaceChangedListener);
+        this.state.workspaceService.dispose();
 
         this.state.configurationService.eventuallyDestroyWarningMenu();
 
